@@ -3,7 +3,7 @@
   "defaultProvider": "jsdelivr",
   "libraries": [
     {
-      "library": "marked@18.1.1",
+      "library": "marked@18.2.1",
       "destination": "wwwroot/lib/marked/",
       "files": [
         "lib/marked.umd.min.js"

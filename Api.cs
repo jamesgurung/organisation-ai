@@ -157,7 +157,6 @@ public static class Api
       {
         Model = model.Name,
         EndUserId = id,
-        Instructions = conversation.Preset.Instructions,
         Temperature = conversation.Preset.Temperature is null ? null : Convert.ToSingle(conversation.Preset.Temperature, CultureInfo.InvariantCulture),
         ReasoningOptions = new()
         {
@@ -201,17 +200,39 @@ public static class Api
           $"Generate an image using {conversation.Preset.ImageModel}."));
       }
 
+      if (!string.IsNullOrEmpty(conversation.Preset.Instructions))
+        chatOptions.InputItems.Add(ResponseItem.CreateDeveloperMessageItem(conversation.Preset.Instructions));
       foreach (var responseItem in conversation.AsResponseItems())
         chatOptions.InputItems.Add(responseItem);
-
-      var responseStream = chatClient.CreateResponseStreamingAsync(chatOptions);
 
       return Results.Stream(async outputStream =>
       {
         var ct = context.RequestAborted;
         using var heartbeat = new PeriodicTimer(TimeSpan.FromSeconds(10));
-        await using var responseEnumerator = responseStream.GetAsyncEnumerator(ct);
+        using var upstreamCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var heartbeatTask = heartbeat.WaitForNextTickAsync(ct).AsTask();
+        var responseStreamTask = chatClient.CreateResponseStreamingAsync(chatOptions, cancellationToken: upstreamCancellation.Token);
+        try
+        {
+          while (await Task.WhenAny(responseStreamTask, heartbeatTask) == heartbeatTask)
+            await StreamHeartbeatAsync();
+        }
+        catch
+        {
+          try
+          {
+            await upstreamCancellation.CancelAsync();
+            await using var abandonedStream = await responseStreamTask;
+          }
+          catch
+          {
+            // Preserve the heartbeat failure if upstream cleanup also fails.
+          }
+          throw;
+        }
+
+        await using var responseStream = await responseStreamTask;
+        var responseEnumerator = ((IAsyncEnumerable<StreamingResponseUpdate>)responseStream).GetAsyncEnumerator(ct);
         var nextUpdateTask = responseEnumerator.MoveNextAsync().AsTask();
         var activities = new List<TrackedActivity>();
         var activitiesById = new Dictionary<string, TrackedActivity>();
@@ -222,9 +243,7 @@ public static class Api
 
           if (completedTask == heartbeatTask)
           {
-            await heartbeatTask;
-            await StreamText(":::[heartbeat]:::");
-            heartbeatTask = heartbeat.WaitForNextTickAsync(ct).AsTask();
+            await StreamHeartbeatAsync();
             continue;
           }
 
@@ -318,6 +337,13 @@ public static class Api
 
         if (!ct.IsCancellationRequested)
           await StreamErrorAsync("The response ended unexpectedly.");
+
+        async Task StreamHeartbeatAsync()
+        {
+          await heartbeatTask;
+          await StreamText(":::[heartbeat]:::");
+          heartbeatTask = heartbeat.WaitForNextTickAsync(ct).AsTask();
+        }
 
         async Task StreamText(string text)
         {
@@ -462,36 +488,36 @@ public static class Api
               }
             }
 
-            foreach (var entry in uriCitations
+            foreach (var (citation, outputIndex) in uriCitations
               .Where(o => o.Citation.Uri is not null && o.Citation.Uri.Scheme is "http" or "https"))
             {
-              var uri = entry.Citation.Uri.AbsoluteUri;
+              var uri = citation.Uri.AbsoluteUri;
               var matches = activities
                 .Where(o => o.Activity.Kind == "web_search" && o.WebSourceUris.Contains(uri))
                 .OrderBy(o => o.OutputIndex)
                 .ToList();
-              var activity = matches.LastOrDefault(o => o.OutputIndex < entry.OutputIndex)
+              var activity = matches.LastOrDefault(o => o.OutputIndex < outputIndex)
                 ?? matches.LastOrDefault()
-                ?? activities.Where(o => o.Activity.Kind == "web_search" && o.OutputIndex < entry.OutputIndex).MaxBy(o => o.OutputIndex)
+                ?? activities.Where(o => o.Activity.Kind == "web_search" && o.OutputIndex < outputIndex).MaxBy(o => o.OutputIndex)
                 ?? activities.LastOrDefault(o => o.Activity.Kind == "web_search");
               if (activity is null) continue;
-              var title = string.IsNullOrWhiteSpace(entry.Citation.Title) ? uri : entry.Citation.Title;
+              var title = string.IsNullOrWhiteSpace(citation.Title) ? uri : citation.Title;
               activity.AddSource(uri, new ConversationActivitySource { Title = title, Uri = uri });
             }
 
-            foreach (var entry in fileCitations)
+            foreach (var (citation, outputIndex) in fileCitations)
             {
               var matches = activities
-                .Where(o => o.Activity.Kind == "file_search" && o.FileIds.Contains(entry.Citation.FileId))
+                .Where(o => o.Activity.Kind == "file_search" && o.FileIds.Contains(citation.FileId))
                 .OrderBy(o => o.OutputIndex)
                 .ToList();
-              var activity = matches.LastOrDefault(o => o.OutputIndex < entry.OutputIndex)
+              var activity = matches.LastOrDefault(o => o.OutputIndex < outputIndex)
                 ?? matches.LastOrDefault()
-                ?? activities.Where(o => o.Activity.Kind == "file_search" && o.OutputIndex < entry.OutputIndex).MaxBy(o => o.OutputIndex)
+                ?? activities.Where(o => o.Activity.Kind == "file_search" && o.OutputIndex < outputIndex).MaxBy(o => o.OutputIndex)
                 ?? activities.LastOrDefault(o => o.Activity.Kind == "file_search");
               if (activity is null) continue;
-              var filename = string.IsNullOrWhiteSpace(entry.Citation.Filename) ? entry.Citation.FileId : entry.Citation.Filename;
-              var sourceKey = string.IsNullOrWhiteSpace(entry.Citation.FileId) ? filename : entry.Citation.FileId;
+              var filename = string.IsNullOrWhiteSpace(citation.Filename) ? citation.FileId : citation.Filename;
+              var sourceKey = string.IsNullOrWhiteSpace(citation.FileId) ? filename : citation.FileId;
               activity.AddSource(sourceKey, new ConversationActivitySource { Title = filename, Filename = filename });
             }
 
@@ -799,16 +825,16 @@ public static class Api
     {
       Model = OpenAIConfig.Instance.TitleSummarisationModel,
       EndUserId = id,
-      Instructions = """
-        The user will post a prompt. Do NOT respond to the prompt.      
-        **Summarise it as succinctly as possible, in 3 words or less, for use as a conversation title in the UI.**
-        The first word MUST start with a capital letter, and then use sentence case. Do not use punctuation. Prefer short words.
-        Try to capture the full context of the query, not just the task category.
-        Only respond with the plaintext title (3 words or less) and nothing else (no introduction or conclusion).
-        """,
-      ReasoningOptions = new() { ReasoningEffortLevel = "none" },
+      ReasoningOptions = new() { ReasoningEffortLevel = ResponseReasoningEffortLevel.Low },
       StoredOutputEnabled = false
     };
+    summaryOptions.InputItems.Add(ResponseItem.CreateDeveloperMessageItem("""
+      The user will post a prompt. Do NOT respond to the prompt.
+      **Summarise it as succinctly as possible, in 3 words or less, for use as a conversation title in the UI.**
+      The first word MUST start with a capital letter, and then use sentence case. Do not use punctuation. Prefer short words.
+      Try to capture the full context of the query, not just the task category.
+      Only respond with the plaintext title (3 words or less) and nothing else (no introduction or conclusion).
+      """));
     var summaryPrompt = string.IsNullOrEmpty(presetTitle) ? prompt : $"{presetTitle}: {prompt}";
     summaryOptions.InputItems.Add(ResponseItem.CreateUserMessageItem(summaryPrompt));
     summaryOptions.Patch.Set("$.prompt_cache_options.mode"u8, "explicit");
