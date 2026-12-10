@@ -163,6 +163,7 @@ Originally known as *Teacher AI* for its focus on supporting staff in schools, t
 
     - `AIFoundryApiKey` - the API key for your Azure AI Foundry project
     - `AIFoundryEndpoint` - the endpoint URL for your Azure AI Foundry deployment, e.g. `https://<project>.cognitiveservices.azure.com/`
+    - `AIFoundryProjectEndpoint` - optional Foundry project URL for presets that use file search, e.g. `https://<resource>.services.ai.azure.com/api/projects/<project>`. Set each preset's `vectorStore` to its store ID in that project and use the Foundry resource key in `AIFoundryApiKey`.
     - `AppWebsite` - the host name where this app will be hosted, e.g. `example.com`
     - `DataProtectionBlobUri` - the SAS URL for the keys file you created earlier
     - `MicrosoftClientId` - the client ID of your Azure app registration

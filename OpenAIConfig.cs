@@ -25,6 +25,7 @@ public class OpenAIConfig
 
   public string AIFoundryApiKey { get; set; }
   public string AIFoundryEndpoint { get; set; }
+  public string AIFoundryProjectEndpoint { get; set; }
   public string TitleSummarisationModel { get; set; }
   public Dictionary<string, OpenAIModelConfig> Models { get; set; }
 }

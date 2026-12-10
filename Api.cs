@@ -21,6 +21,7 @@ public static class Api
   private const string GenerateImageToolName = "generate_image";
 
   private static OpenAIClient _aiClient;
+  private static ResponsesClient _fileSearchClient;
 
   public static void Configure()
   {
@@ -30,6 +31,15 @@ public static class Api
       Endpoint = new Uri(GetFoundryOpenAIEndpoint(), "/openai/v1/")
     };
     _aiClient = new OpenAIClient(new ApiKeyCredential(OpenAIConfig.Instance.AIFoundryApiKey), clientOptions);
+
+    var projectEndpoint = OpenAIConfig.Instance.AIFoundryProjectEndpoint;
+    if (string.IsNullOrWhiteSpace(projectEndpoint)) return;
+
+    _fileSearchClient = new OpenAIClient(new ApiKeyCredential(OpenAIConfig.Instance.AIFoundryApiKey), new()
+    {
+      NetworkTimeout = clientOptions.NetworkTimeout,
+      Endpoint = new Uri($"{projectEndpoint.TrimEnd('/')}/openai/v1/")
+    }).GetResponsesClient();
   }
 
   public static Uri GetFoundryOpenAIEndpoint()
@@ -116,7 +126,9 @@ public static class Api
       {
         return Results.BadRequest("Web search cost is not configured for this model.");
       }
-      if (!string.IsNullOrWhiteSpace(conversation.Preset.VectorStore) && model.CostPer1KFileSearchCalls is null)
+      var vectorStore = conversation.Preset.VectorStore;
+      var useFileSearch = !string.IsNullOrWhiteSpace(vectorStore);
+      if (useFileSearch && model.CostPer1KFileSearchCalls is null)
       {
         return Results.BadRequest("File search cost is not configured for this model.");
       }
@@ -152,7 +164,7 @@ public static class Api
       }
       conversation.Turns.Add(userTurn);
 
-      var chatClient = _aiClient.GetResponsesClient();
+      var chatClient = (useFileSearch ? _fileSearchClient : null) ?? _aiClient.GetResponsesClient();
       var chatOptions = new CreateResponseOptions
       {
         Model = model.Name,
@@ -174,10 +186,10 @@ public static class Api
         chatOptions.IncludedProperties.Add(IncludedResponseProperty.WebSearchCallActionSources);
         chatOptions.Tools.Add(ResponseTool.CreateWebSearchTool());
       }
-      if (!string.IsNullOrWhiteSpace(conversation.Preset.VectorStore))
+      if (useFileSearch)
       {
         chatOptions.IncludedProperties.Add(IncludedResponseProperty.FileSearchCallResults);
-        chatOptions.Tools.Add(ResponseTool.CreateFileSearchTool(vectorStoreIds: [conversation.Preset.VectorStore]));
+        chatOptions.Tools.Add(ResponseTool.CreateFileSearchTool(vectorStoreIds: [vectorStore]));
       }
       if (!string.IsNullOrWhiteSpace(conversation.Preset.ImageModel))
       {
