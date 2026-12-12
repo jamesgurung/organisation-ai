@@ -1,0 +1,134 @@
+{
+  "version": "3.0",
+  "defaultProvider": "jsdelivr",
+  "libraries": [
+    {
+      "library": "marked@18.4.1",
+      "destination": "wwwroot/lib/marked/",
+      "files": [
+        "lib/marked.umd.min.js",
+        "LICENSE"
+      ]
+    },
+    {
+      "library": "chart.js@4.6.3",
+      "destination": "wwwroot/lib/chart.js/",
+      "files": [
+        "dist/chart.umd.min.js",
+        "LICENSE.md"
+      ]
+    },
+    {
+      "library": "mathjax@4.1.3",
+      "destination": "wwwroot/lib/mathjax/",
+      "files": [
+        "tex-chtml.min.js",
+        "sre/speech-worker.js",
+        "sre/mathmaps/base.json",
+        "sre/mathmaps/en.json",
+        "sre/mathmaps/nemeth.json",
+        "LICENSE"
+      ]
+    },
+    {
+      "library": "@mathjax/mathjax-newcm-font@4.1.3",
+      "destination": "wwwroot/lib/mathjax-newcm-font/",
+      "files": [
+        "chtml/woff2/mjx-ncm-brk.woff2",
+        "chtml/woff2/mjx-ncm-c.woff2",
+        "chtml/woff2/mjx-ncm-ds.woff2",
+        "chtml/woff2/mjx-ncm-em.woff2",
+        "chtml/woff2/mjx-ncm-lo.woff2",
+        "chtml/woff2/mjx-ncm-n.woff2",
+        "chtml/woff2/mjx-ncm-s5.woff2",
+        "chtml/woff2/mjx-ncm-s6.woff2",
+        "chtml/woff2/mjx-ncm-zero.woff2",
+        "package.json"
+      ]
+    },
+    // License files for client assets supplied outside LibMan.
+    {
+      "provider": "filesystem",
+      "library": "https://raw.githubusercontent.com/google/material-design-icons/68e015dbbb6b730b5fe4934e8507cd5a465c8a3d/LICENSE",
+      "destination": "wwwroot/lib/material-symbols/notices/google/",
+      "files": [
+        "LICENSE"
+      ]
+    },
+    // License files for bundled dependencies.
+    {
+      "provider": "filesystem",
+      "library": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/CC-BY-SA-3.0.txt",
+      "destination": "wwwroot/lib/chart.js/notices/cc-by-sa/",
+      "files": [
+        "CC-BY-SA-3.0.txt"
+      ]
+    },
+    {
+      "library": "@kurkle/color@0.6.6",
+      "destination": "wwwroot/lib/chart.js/notices/kurkle-color/",
+      "files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "library": "speech-rule-engine@5.0.0-rc.4",
+      "destination": "wwwroot/lib/mathjax/notices/speech-rule-engine/",
+      "files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "library": "mj-context-menu@1.0.0",
+      "destination": "wwwroot/lib/mathjax/notices/mj-context-menu/",
+      "files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "library": "@xmldom/xmldom@0.9.10",
+      "destination": "wwwroot/lib/mathjax/notices/xmldom-xmldom/",
+      "files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "library": "wicked-good-xpath@1.3.0",
+      "destination": "wwwroot/lib/mathjax/notices/wicked-good-xpath/",
+      "files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "library": "webpack@5.106.2",
+      "destination": "wwwroot/lib/mathjax/notices/webpack/",
+      "files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "provider": "filesystem",
+      "library": "https://raw.githubusercontent.com/mathjax/MathJax/4.1.3/LICENSE",
+      "destination": "wwwroot/lib/mathjax-newcm-font/",
+      "files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "provider": "filesystem",
+      "library": "https://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt",
+      "destination": "wwwroot/lib/mathjax-newcm-font/",
+      "files": [
+        "GUST-FONT-LICENSE.txt"
+      ]
+    },
+    {
+      "provider": "filesystem",
+      "library": "https://www.latex-project.org/lppl/lppl-1-3c.txt",
+      "destination": "wwwroot/lib/mathjax-newcm-font/",
+      "files": [
+        "lppl-1-3c.txt"
+      ]
+    }
+  ]
+}

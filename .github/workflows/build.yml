@@ -1,32 +1,168 @@
-name: Build Docker image
+name: Test and publish
 
 on:
+  pull_request:
+    branches: [master]
   push:
-    branches:
-      - master
+    branches: [master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: jamesgurung/organisation-ai
+
 jobs:
-
-  build:
-
-    runs-on: ubuntu-latest
-
+  validate:
+    name: Validate Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    env:
+      BUILD_DIR: ${{ github.workspace }}/artifacts/dotnet-build-ci
+      NUGET_PACKAGES: ${{ github.workspace }}/artifacts/nuget
+      TESTINGPLATFORM_TELEMETRY_OPTOUT: '1'
+      LOCAL_IMAGE: organisation-ai:tested
+      REQUIRED_FILES: |-
+        OrgAI.dll
+        wwwroot/lib/marked/lib/marked.umd.min.js
+        examples/staff.json
+        examples/students.json
     steps:
-      - name: Repo Checkout
-        uses: actions/checkout@v4
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Docker Hub Login
-        uses: docker/login-action@v3
+      - name: Set up .NET
+        id: dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: artifacts/nuget
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('global.json', '*.slnx', '**/*.*proj', '**/*.props', '**/*.targets', 'nuget.config', 'packages/*.nupkg') }}
+
+      - name: Cache client libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/wwwroot/lib
+          key: libman-${{ runner.os }}-${{ hashFiles('src/libman.json', 'src/ClientNotices/*.txt', 'src/*.csproj', 'Directory.Build.props') }}
+
+      - name: Build solution
+        run: dotnet build OrgAI.slnx -c Release --artifacts-path "$BUILD_DIR"
+
+      - name: Install Chromium
+        run: |
+          test_dir=$(dotnet msbuild tests/OrgAI.Tests.csproj -p:Configuration=Release -p:ArtifactsPath="$BUILD_DIR" -getProperty:TargetDir)
+          pwsh -File "$test_dir/playwright.ps1" install --with-deps --only-shell chromium
+
+      - name: Run tests
+        id: tests
+        run: >-
+          dotnet test --solution OrgAI.slnx -c Release --no-build --artifacts-path "$BUILD_DIR"
+          --results-directory artifacts/test-results --report-trx --timeout 10m
+          --coverage --coverage-output-format cobertura --coverage-settings "$GITHUB_WORKSPACE/tests/coverage.config"
+
+      - name: Summarise tests and validate coverage
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        shell: pwsh
+        run: ./eng/summarise.ps1 -ResultsDirectory artifacts/test-results -Coverage
+
+      - name: Upload test results
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: |
+            artifacts/test-results/*.trx
+            artifacts/test-results/*.cobertura.xml
+          if-no-files-found: error
+
+      - name: Publish tested app
+        run: |
+          dotnet publish src/OrgAI.csproj -c Release --no-build --artifacts-path "$BUILD_DIR" --output artifacts/publish -p:UseAppHost=false
+          while IFS= read -r file; do test -s "artifacts/publish/$file"; done <<< "$REQUIRED_FILES"
+          cp .dockerignore artifacts/publish/.dockerignore
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Docker Hub
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        id: login
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: jamesgurung
           password: ${{ secrets.DOCKER_ACCESS_TOKEN }}
 
-      - name: Build and Push Image
-        uses: docker/build-push-action@v6
+      - name: Build runtime image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
-          file: Dockerfile
-          push: true
-          tags: jamesgurung/organisation-ai:latest
-          build-args: GITHUB_RUN_NUMBER=${{ github.run_number }}
+          context: artifacts/publish
+          file: ./Dockerfile
+          target: prebuilt
+          platforms: linux/amd64
+          pull: true
+          outputs: >-
+            ${{ steps.login.outcome == 'success'
+                && format('type=image,name={0},push=true,push-by-digest=true,name-canonical=true', env.IMAGE)
+                || format('type=docker,name={0}', env.LOCAL_IMAGE) }}
+          provenance: ${{ steps.login.outcome == 'success' && 'mode=min' || 'false' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: GITHUB_RUN_NUMBER
+
+      - name: Verify files in runtime image
+        env:
+          IMAGE_REF: >-
+            ${{ steps.login.outcome == 'success'
+                && format('{0}@{1}', env.IMAGE, steps.image.outputs.digest)
+                || env.LOCAL_IMAGE }}
+        run: |
+          container=$(docker create "$IMAGE_REF")
+          trap 'docker rm "$container" > /dev/null' EXIT
+          while IFS= read -r file; do
+            docker cp "$container:/app/$file" "$RUNNER_TEMP/image-file"
+            cmp "artifacts/publish/$file" "$RUNNER_TEMP/image-file"
+          done <<< "$REQUIRED_FILES"
+
+  promote:
+    name: Publish validated tags
+    needs: validate
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: ${{ github.workflow }}-publish-tags
+      queue: max
+    steps:
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: jamesgurung
+          password: ${{ secrets.DOCKER_ACCESS_TOKEN }}
+
+      - name: Publish validated tags
+        env:
+          VERSION_TAG: ${{ github.run_number }}.${{ github.run_attempt }}
+          DIGEST: ${{ needs.validate.outputs.digest }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$VERSION_TAG" "$IMAGE@$DIGEST"
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)
+          if [[ "$head_sha" == "$GITHUB_SHA" ]]; then
+            docker buildx imagetools create --prefer-index=false --tag "$IMAGE:latest" "$IMAGE@$DIGEST"
+          fi

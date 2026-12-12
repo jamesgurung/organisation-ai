@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
+    <DockerfilePath>../Dockerfile</DockerfilePath>
+    <ContainerBuildContext>.</ContainerBuildContext>
+    <NoWarn>$(NoWarn);OPENAI001;SCME0001</NoWarn>
+    <UserSecretsId>29b9b1f3-16b3-4e9e-8da1-02e4508c8cb8</UserSecretsId>
+  </PropertyGroup>
+
+  <!-- LibMan reports the current manifest's files even on a warm restore. Exclude the
+       SDK glob up front so publishing without rebuilding also ignores stale files. -->
+  <ItemGroup Condition="'$(DesignTimeBuild)' != 'true'">
+    <Content Remove="wwwroot/lib/**" />
+  </ItemGroup>
+
+  <Target Name="IncludeRestoredClientLibraries" AfterTargets="LibraryManagerRestore" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_ClientLibrary Include="@(_FilesWritten)" />
+      <_ClientNotice Include="ClientNotices/*.txt" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ClientNotice)" DestinationFolder="wwwroot/lib/notices/" SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="_ClientLibrary" />
+    </Copy>
+    <ItemGroup Condition="'@(_ClientLibrary)' != ''">
+      <Content Include="$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '%(_ClientLibrary.FullPath)'))" ExcludeFromSingleFile="true" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OrgAI.Tests" />
+    <Content Update="**/appsettings.json;**/appsettings.*.json" CopyToPublishDirectory="Never" />
+    <Content Include="../THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../examples/*.json" Link="examples/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="Azure.Data.Tables" Version="12.13.0" />
+    <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Blobs" Version="1.5.5" />
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Storage.Blobs" Version="12.31.0-beta.2" />
+    <PackageReference Include="LigerShark.WebOptimizer.Core" Version="3.0.477" />
+    <PackageReference Include="Microsoft.Azure.AppConfiguration.AspNetCore" Version="8.7.0-preview" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+    <PackageReference Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.23.0" />
+    <PackageReference Include="Microsoft.Web.LibraryManager.Build" Version="3.0.114" />
+    <PackageReference Include="OpenAI" Version="2.15.0" />
+  </ItemGroup>
+
+</Project>
